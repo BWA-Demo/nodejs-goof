@@ -150,11 +150,14 @@ jobs:
 
       # Keep the Snyk UI in sync, grouped under one target. Main branch only.
       # Code/IaC/Secrets --report needs the org feature flag snykCodeCLIReportTargetURL.
+      # !cancelled() so a failed Code Scanning upload above doesn't skip this step.
       - name: Snyk monitor / report to Snyk UI
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           snyk monitor --org="$SNYK_ORG" --all-projects --remote-repo-url="$REPO_URL" || true
           snyk code test --org="$SNYK_ORG" --report --project-name="nodejs-goof" --remote-repo-url="$REPO_URL" || true
           snyk iac test iac/ --org="$SNYK_ORG" --report --remote-repo-url="$REPO_URL" || true
           snyk secrets test --org="$SNYK_ORG" --report --remote-repo-url="$REPO_URL" || true
-          snyk container monitor "$IMG" --file=Dockerfile --exclude-node-modules --org="$SNYK_ORG" || true
+          if [ -n "${IMG:-}" ]; then
+            snyk container monitor "$IMG" --file=Dockerfile --exclude-node-modules --org="$SNYK_ORG" || true
+          fi
