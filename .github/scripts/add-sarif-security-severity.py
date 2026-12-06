@@ -17,6 +17,10 @@ Snyk emits `<tool>/<project>/<index>/<timestamp>` and sometimes omits the index,
 the category differs between runs and PRs report "configuration not found". We drop
 the timestamp, keep a numeric index (except for Snyk Code, which has none) and end
 the id with "/" so GitHub uses the whole prefix as the category.
+
+Finally it drops invalid `fixes`. `snyk container test` emits `"insertedContent":
+{"text": false}` ("Upgrade to false") when no base image upgrade exists, which GitHub
+rejects because the SARIF schema requires a string; Code Scanning doesn't show fixes.
 """
 import json
 import os
@@ -43,6 +47,27 @@ def stabilize_category(run, index):
         parts.append(str(index))
     details["id"] = "/".join(parts) + "/"
     run["automationDetails"] = details
+
+
+def valid_fix(fix):
+    changes = fix.get("artifactChanges") or []
+    replacements = [r for c in changes for r in c.get("replacements") or []]
+    return all(isinstance((r.get("insertedContent") or {}).get("text", ""), str) for r in replacements)
+
+
+def drop_invalid_fixes(run):
+    dropped = 0
+    for res in run.get("results", []):
+        fixes = res.get("fixes")
+        if fixes is None:
+            continue
+        valid = [f for f in fixes if valid_fix(f)]
+        dropped += len(fixes) - len(valid)
+        if valid:
+            res["fixes"] = valid
+        else:
+            del res["fixes"]
+    return dropped
 
 
 def score_to_level(score):
@@ -104,15 +129,16 @@ def main(paths):
         path = safe_sarif_path(arg)
         with open(path) as f:
             sarif = json.load(f)
-        total = updated = 0
+        total = updated = dropped = 0
         for index, run in enumerate(sarif.get("runs", [])):
             stabilize_category(run, index)
+            dropped += drop_invalid_fixes(run)
             t, u = process_run(run)
             total += t
             updated += u
         with open(path, "w") as f:
             json.dump(sarif, f)
-        print(f"{path}: {updated}/{total} rules given a security-severity")
+        print(f"{path}: {updated}/{total} rules given a security-severity, {dropped} invalid fixes dropped")
 
 
 if __name__ == "__main__":
